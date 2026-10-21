@@ -40,6 +40,13 @@
     if (!input || input.dataset.moneyBound === "true") return input;
     input.dataset.moneyBound = "true";
     input.addEventListener("input", () => updateMoneyValue(input));
+    input.addEventListener("keydown", (event) => {
+      // Enter may be confirming an IME composition; let the keyboard finish first.
+      if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      input.blur();
+    });
     input.addEventListener("blur", () => formatMoneyInputElement(input));
     formatMoneyInputElement(input);
     return input;

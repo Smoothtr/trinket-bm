@@ -8,6 +8,52 @@ async function openForm(page) {
   return page.locator("#orderForm");
 }
 
+test("Enter chốt các ô tiền, định dạng số và không gửi form hoặc tự lưu deal", async ({ page }) => {
+  const writes = [];
+  page.on("request", request => {
+    if (request.url().includes("/api/") && ["POST", "PATCH", "PUT", "DELETE"].includes(request.method())) writes.push(request.url());
+  });
+  const form = await openForm(page);
+  await form.evaluate(element => {
+    window.moneyFormSubmits = 0;
+    element.addEventListener("submit", event => { event.preventDefault(); window.moneyFormSubmits += 1; });
+  });
+  for (const [selector, raw, formatted] of [
+    ['[data-field="unit_cost"]', "5500000", "5.500.000"],
+    ['[data-field="unit_price"]', "7000000", "7.000.000"],
+    ['[name="price_adjustment"]', "-250000", "−250.000"],
+    ['[name="deposit_amount"]', "500000", "500.000"],
+    ['.source-line-row [data-field="cost"]', "100000", "100.000"],
+  ]) {
+    const input = form.locator(selector).first();
+    await input.fill(raw);
+    await input.press("Enter");
+    await expect(input).toHaveValue(formatted);
+    await expect(input).not.toBeFocused();
+    await expect(form).toBeVisible();
+  }
+  expect(await page.evaluate(() => window.moneyFormSubmits)).toBe(0);
+  expect(writes).toEqual([]);
+});
+
+test("Enter xác nhận bộ gõ không chốt sớm hoặc thay đổi số đang nhập", async ({ page }) => {
+  const form = await openForm(page);
+  const cost = form.locator('[data-field="unit_cost"]');
+  await cost.fill("5500000");
+  for (const properties of [{ isComposing: true }, { keyCode: 229 }]) {
+    const prevented = await cost.evaluate((input, properties) => {
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...properties });
+      input.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, properties);
+    expect(prevented).toBe(false);
+    await expect(cost).toBeFocused();
+    await expect(cost).toHaveValue("5500000");
+  }
+  await cost.press("Enter");
+  await expect(cost).toHaveValue("5.500.000");
+});
+
 test("gõ số tiền và số âm bằng từng phím giữ đúng số, chỉ thêm dấu phân cách khi rời ô", async ({ page }) => {
   const form = await openForm(page);
   const cost = form.locator('[data-field="unit_cost"]');
