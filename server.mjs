@@ -1398,6 +1398,7 @@ function quoteShipment(payload) {
 }
 
 function renderReceipt(order, lang) {
+  const receiptName = `Trinket-${lang === "en" ? "Receipt" : "Hoa-don"}-${String(order.order_code || order.id).replace(/[^A-Za-z0-9_-]/g, "-")}`;
   const isEn = lang === "en";
   const receiptLogo = `data:image/png;base64,${fs.readFileSync(RECEIPT_LOGO_PATH).toString("base64")}`;
   const items = (order.items || []).map((item) => ({
@@ -1460,7 +1461,7 @@ function renderReceipt(order, lang) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${labels.title} ${order.order_code}</title>
+  <title>${receiptName}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1553,7 +1554,7 @@ function renderReceipt(order, lang) {
     </section>
     <p class="thanks">${labels.thanks}</p>
   </main>
-  <div class="actions"><button onclick="window.print()">${labels.print}</button></div>
+  <div class="actions"><button onclick="window.print()" title="${receiptName}.pdf">${labels.print}</button></div>
 </body>
 </html>`;
 }

@@ -5716,8 +5716,10 @@ function bindShell() {
       if (action === "save-payment-edit") await savePaymentEditFromForm();
       if (action === "delete-payment") await deletePayment(actionTarget.dataset.paymentId);
       if (action === "print-receipt") {
-        toast("Đang mở trang in. Chọn Print để lưu PDF từ trình duyệt.");
-        await authenticatedResource(`/api/receipts/${actionTarget.dataset.orderId}?lang=${actionTarget.dataset.lang}`);
+        const params = new URLSearchParams({ order: actionTarget.dataset.orderId, lang: actionTarget.dataset.lang });
+        // Open during the click, before any asynchronous work, so browsers allow the tab.
+        window.open(`/receipt.html?${params}`, "_blank", "noopener");
+        toast("Đang mở hóa đơn. Chọn In / Lưu PDF để lưu file theo mã deal.");
       }
       if (action === "export-orders") {
         event.preventDefault();

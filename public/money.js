@@ -24,34 +24,22 @@
     return integerFormatter.format(amount).replace(/^-/, "−");
   }
 
-  function caretAfterDigits(formatted, digitCount) {
-    if (digitCount <= 0) return formatted.startsWith("−") ? 1 : 0;
-    let seen = 0;
-    for (let index = 0; index < formatted.length; index += 1) {
-      if (/\d/.test(formatted[index])) seen += 1;
-      if (seen === digitCount) return index + 1;
-    }
-    return formatted.length;
+  function updateMoneyValue(input) {
+    const parsed = parseMoneyInput(input.value);
+    input.dataset.moneyValue = parsed === null ? "" : String(parsed);
+    return parsed;
   }
 
   function formatMoneyInputElement(input) {
-    const cursor = input.selectionStart ?? String(input.value || "").length;
-    const digitsBeforeCursor = (String(input.value || "").slice(0, cursor).match(/\d/g) || []).length;
-    const formatted = formatMoneyInput(input.value);
-    input.value = formatted;
-    const parsed = parseMoneyInput(formatted);
-    input.dataset.moneyValue = parsed === null ? "" : String(parsed);
-    if (document.activeElement === input && typeof input.setSelectionRange === "function") {
-      const nextCursor = caretAfterDigits(formatted, digitsBeforeCursor);
-      input.setSelectionRange(nextCursor, nextCursor);
-    }
-    return parsed;
+    // Never replace native input/composition text or move the caret while typing.
+    if (document.activeElement !== input) input.value = formatMoneyInput(input.value);
+    return updateMoneyValue(input);
   }
 
   function bindMoneyInput(input) {
     if (!input || input.dataset.moneyBound === "true") return input;
     input.dataset.moneyBound = "true";
-    input.addEventListener("input", () => formatMoneyInputElement(input));
+    input.addEventListener("input", () => updateMoneyValue(input));
     input.addEventListener("blur", () => formatMoneyInputElement(input));
     formatMoneyInputElement(input);
     return input;
@@ -68,7 +56,9 @@
 
   function setMoneyInputValue(input, value) {
     if (!input) return;
-    const formatted = formatMoneyInput(value);
+    const parsedValue = parseMoneyInput(value);
+    const formatted = document.activeElement === input
+      ? (parsedValue === null ? "" : String(parsedValue)) : formatMoneyInput(value);
     input.value = formatted;
     const parsed = parseMoneyInput(formatted);
     input.dataset.moneyValue = parsed === null ? "" : String(parsed);

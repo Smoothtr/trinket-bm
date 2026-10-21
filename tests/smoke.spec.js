@@ -93,6 +93,7 @@ test("core screens, recommendation fixes, and modals render without client error
   await page.locator(".product-item-row").last().locator("[data-action='remove-order-item']").click();
   await expect(page.locator(".product-item-row")).toHaveCount(1);
   await page.locator(".source-line-row [data-field='cost']").first().fill("500000");
+  await page.locator(".source-line-row [data-field='cost']").first().press("Tab");
   await expect(page.locator(".source-line-row [data-field='cost']").first()).toHaveValue("500.000");
   await page.locator("input[name='shipping_cost']").fill("100000");
   await page.locator("input[name='shipping_fee']").fill("30000");
@@ -239,6 +240,7 @@ test("custom product editor remains usable on mobile", async ({ page }) => {
   await expect(page.locator('[data-item-cost-output]')).toHaveCount(0);
   await expect(page.locator('[data-action="choose-order-image"]')).toBeVisible();
   await page.locator('[data-field="unit_cost"]').fill("25000000");
+  await page.locator('[data-field="unit_cost"]').press("Tab");
   await expect(page.locator('[data-field="unit_cost"]')).toHaveValue("25.000.000");
   const overflows = await page.locator(".product-item-row").evaluate((row) => row.scrollWidth > row.clientWidth + 1);
   expect(overflows).toBeFalsy();
@@ -392,6 +394,7 @@ test("giao diện chỉ hiển thị thao tác đúng quyền", async ({ page })
   await page.locator("#orderEditForm [data-action='set-product-mode'][data-mode='custom']").first().click();
   await expect(saleCustomCost).toBeVisible();
   await saleCustomCost.fill("-250000");
+  await saleCustomCost.press("Tab");
   await expect(saleCustomCost).toHaveValue("−250.000");
   await expect(page.locator("#orderEditForm .source-line-row")).toHaveCount(0);
   await expect(page.locator("#orderEditForm [data-pricing-output='item_cost']")).toHaveCount(0);
