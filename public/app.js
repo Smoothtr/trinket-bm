@@ -2839,7 +2839,7 @@ function orderFormTemplate(order = null) {
           <div class="field"><label for="orderCustomerName">Tên khách</label><input id="orderCustomerName" name="customer_full_name" required value="${esc(orderCustomer.full_name || "")}" ${isEdit ? "readonly" : ""} placeholder="Nguyễn Minh Anh"></div>
           <div class="field"><label for="orderCustomerChannel">Kênh</label><select id="orderCustomerChannel" name="customer_channel" ${isEdit ? "disabled" : ""}>${optionTags(state.data.meta.channels, orderCustomer.channel || "")}</select></div>
           <div class="field full"><label for="orderCustomerAccount">Account</label><input id="orderCustomerAccount" name="customer_account" value="${esc(orderCustomer.account || "")}" ${isEdit ? "readonly" : ""} placeholder="@instagram"></div>
-          <div class="field full" data-order-delivery-fields>${orderDeliveryFields(delivery, { preserveValue: isEdit, locked })}</div>
+          <div class="field full" data-order-delivery-fields>${orderDeliveryFields(delivery, { locked })}</div>
           <label class="check-control field full update-customer-address" data-update-address-label ${isEdit && !locked ? "" : "hidden"}>
             <input type="checkbox" name="update_customer_address" ${locked ? "disabled" : ""}>
             <span>Cập nhật địa chỉ này vào hồ sơ khách</span>
@@ -2874,11 +2874,12 @@ function orderFormTemplate(order = null) {
   `;
 }
 
-function orderDeliveryFields(delivery = {}, { preserveValue = false, locked = false } = {}) {
+function orderDeliveryFields(delivery = {}, { locked = false } = {}) {
+  const address = customerAddressSnapshot(delivery);
   return `<fieldset class="order-delivery-fields form-grid" ${locked ? "disabled" : ""}>
     <legend>Địa chỉ giao hàng của deal</legend>
-    <div class="field full"><label for="orderDeliveryAddress">Địa chỉ giao hàng</label><input id="orderDeliveryAddress" name="customer_address" value="${esc(delivery.address || "")}" placeholder="Số nhà, tên đường, thôn/xóm…"></div>
-    ${addressPickerTemplate({ value: delivery, preserveValue })}
+    <div class="field full"><label for="orderDeliveryAddress">Địa chỉ giao hàng</label><input id="orderDeliveryAddress" name="customer_address" value="${esc(address.address)}" placeholder="Nhập đầy đủ số nhà, đường, phường/xã, tỉnh/thành phố…"></div>
+    ${["province", "district", "ward", "address_mode"].map((key) => `<input type="hidden" name="customer_${key}" value="${esc(address[key])}">`).join("")}
   </fieldset>`;
 }
 
@@ -2891,7 +2892,7 @@ function customerAddressSnapshot(customer = {}) {
 function collectOrderDelivery(form) {
   const fields = form.elements;
   const contact = form._deliveryContact;
-  const mode = form.querySelector("[data-address-picker]").dataset.addressMode;
+  const mode = fields.customer_address_mode.value;
   return {
     full_name: contact?.full_name || fields.customer_full_name.value.trim(),
     phone: contact?.phone || fields.customer_phone.value.trim(),
@@ -2957,8 +2958,7 @@ function bindOrderCustomerFields(form, order = null) {
     lookupStatus.textContent = "Deal sẽ liên kết với hồ sơ khách đã chọn, không tạo khách mới.";
     form._customerBaseline = customerAddressSnapshot(customer);
     form._deliveryContact = { full_name: customer.full_name, phone: customer.phone };
-    deliveryHost.innerHTML = orderDeliveryFields(customer, { preserveValue: true });
-    bindAddressPicker(deliveryHost.querySelector("[data-address-picker]"));
+    deliveryHost.innerHTML = orderDeliveryFields(customer);
     form.dataset.deliveryDirty = "false";
     updateLabel.hidden = false;
     update.checked = false;
@@ -3007,7 +3007,6 @@ function bindOrderCustomerFields(form, order = null) {
   deliveryHost.addEventListener("change", () => { form.dataset.deliveryDirty = "true"; });
   update.addEventListener("change", updateScope);
   form._refreshCustomerSuggestions = refresh;
-  bindAddressPicker(deliveryHost.querySelector("[data-address-picker]"));
   if (!selected) refresh();
 }
 

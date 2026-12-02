@@ -147,6 +147,7 @@ test("UI: chọn bằng bàn phím, tự điền, lưu địa chỉ riêng và k
   await phone.press("Enter");
   await expect(form.locator('[name="customer_full_name"]')).toHaveValue(crm.customer.full_name);
   await expect(form.locator('[name="customer_address"]')).toHaveValue(crm.customer.address);
+  await expect(form.locator('[data-address-picker]')).toHaveCount(0);
   await expect(form.locator('[name="update_customer_address"]')).not.toBeChecked();
   await form.locator('[name="customer_address"]').fill("Văn phòng UI");
   await fillProduct(form);
@@ -158,6 +159,9 @@ test("UI: chọn bằng bàn phím, tự điền, lưu địa chỉ riêng và k
   expect(after.customers.find(c => c.id === crm.customer.id).address).toBe(crm.customer.address);
   const saved = after.orders.find(o => o.customer_id === crm.customer.id);
   expect(saved.delivery.address).toBe("Văn phòng UI");
+  expect(saved.delivery.province).toBe(crm.delivery.province);
+  expect(saved.delivery.district).toBe(crm.delivery.district);
+  expect(saved.delivery.ward).toBe(crm.delivery.ward);
   await page.locator(`[data-action="open-order"][data-order-id="${saved.id}"]`).first().click();
   await expect(page.locator(".order-delivery-detail")).toContainText("Văn phòng UI");
 });
@@ -186,11 +190,12 @@ test("UI mobile: khách trùng số chọn đúng ID, đổi khách hỏi trư�
   expect(after.orders).toEqual(before.orders);
 });
 
-test("UI: cập nhật địa chỉ 2 cấp có chọn, lỗi lưu giữ form và không đổi hồ sơ", async ({ page, request, crm }) => {
+test("UI: giữ dữ liệu 2 cấp khi cập nhật địa chỉ, lỗi lưu giữ form và không đổi hồ sơ", async ({ page, request, crm }) => {
+  await request.patch(`/api/customers/${crm.customer.id}`, { data: { district: "", address_mode: "current" } });
   const form = await openCreate(page);
   await chooseCustomer(page, crm.customer);
   await form.locator('[name="customer_address"]').fill("Địa chỉ mới 2 cấp");
-  await form.locator('[data-address-mode-toggle]').check();
+  await expect(form.locator('[data-address-picker]')).toHaveCount(0);
   await form.locator('[name="update_customer_address"]').check();
   await expect(form.locator('[data-delivery-scope]')).toContainText("địa chỉ mặc định");
   await fillProduct(form);
@@ -220,11 +225,15 @@ test("UI: deal có vận đơn khóa địa chỉ và giữ giá trị địa ch
   await page.locator('.nav-item[data-view="orders"]').click();
   await page.locator(`[data-action="edit-orders"][data-id="${order.id}"]`).click();
   const form = page.locator("#orderEditForm");
+  await expect(form.locator('[data-address-picker]')).toHaveCount(0);
+  await expect(form.locator('[name="customer_province"]')).toBeHidden();
   await expect(form.locator('[name="customer_province"]')).toHaveValue("Tỉnh lưu cũ");
   await expect(form.locator('[name="customer_district"]')).toHaveValue("Huyện lưu cũ");
   await expect(form.locator('[name="customer_ward"]')).toHaveValue("Xã lưu cũ");
   await page.locator('[data-action="save-order-edit"]').click();
   await expect(form).toHaveCount(0);
+  const saved = (await bootstrap(page.request)).orders.find(item => item.id === order.id);
+  expect(saved.delivery).toEqual(oldAddress);
   const response = await page.request.post("/api/shipments/create", { data: { order_id: order.id } });
   expect(response.status()).toBe(201);
   await page.reload({ waitUntil: "networkidle" });
@@ -281,6 +290,7 @@ test("UI: tạo khách mới cùng deal lưu đúng địa chỉ", async ({ page
   const phone = `092${crypto.randomInt(1000000, 9999999)}`;
   try {
     const form = await openCreate(page);
+    await expect(form.locator('[data-address-picker]')).toHaveCount(0);
     await form.locator('[name="customer_phone"]').fill(phone);
     await form.locator('[name="customer_full_name"]').fill("Khách hoàn toàn mới QA");
     await form.locator('[name="customer_address"]').fill("Địa chỉ khách mới QA");
@@ -294,6 +304,10 @@ test("UI: tạo khách mới cùng deal lưu đúng địa chỉ", async ({ page
     const orders = after.orders.filter(o => o.customer_id === customers[0].id);
     expect(orders).toHaveLength(1);
     expect(orders[0].delivery.address).toBe("Địa chỉ khách mới QA");
+    for (const key of ["province", "district", "ward"]) {
+      expect(orders[0].delivery[key]).toBe("");
+      expect(customers[0][key]).toBe("");
+    }
   } finally {
     const after = await bootstrap(request);
     for (const customer of after.customers.filter(c => c.phone === phone)) {
