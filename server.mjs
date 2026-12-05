@@ -18,6 +18,9 @@ import { createStore } from "./lib/store.mjs";
 import {
   ADDRESS_FIELDS, orderDelivery, resolveOrderCustomer, prepareOrderDelivery, applyCustomerPatch,
 } from "./lib/customer-delivery.mjs";
+import {
+  VENDOR_PAYMENT_METHODS, VENDOR_PAYMENT_TYPES, VENDOR_PAYMENT_TYPE_IDS, buildVendorLedgers, normalizeVendorPayment,
+} from "./lib/vendor-ledger.mjs";
 
 const PORT = Number(process.env.PORT || 4173);
 const SERVER_PATH = fileURLToPath(import.meta.url);
@@ -219,6 +222,31 @@ function isValidIsoDate(value) {
 function validateOptionalDate(value, label) {
   if (value === undefined || value === null || value === "") return;
   if (!isValidIsoDate(value)) throw requestError(`${label} không hợp lệ.`);
+}
+
+// Chỉ trả về các trường có trong body, để PATCH không ghi đè phần không gửi lên.
+function readVendorPaymentFields(body, { requireAmount = false } = {}) {
+  const has = (field) => Object.prototype.hasOwnProperty.call(body, field);
+  const fields = {};
+  if (has("type")) {
+    if (!VENDOR_PAYMENT_TYPE_IDS.has(body.type)) throw requestError("Loại giao dịch NCC không hợp lệ.");
+    fields.type = body.type;
+  }
+  if (has("date") && body.date) {
+    validateOptionalDate(body.date, "Ngày giao dịch");
+    fields.date = body.date;
+  } else if (requireAmount) {
+    fields.date = todayIso();
+  }
+  if (requireAmount || has("amount")) {
+    fields.amount = parseRequestMoney(body.amount, "Số tiền", { positive: true });
+  }
+  if (has("method")) {
+    if (body.method && !VENDOR_PAYMENT_METHODS.includes(body.method)) throw requestError("Hình thức thanh toán không hợp lệ.");
+    fields.method = body.method || VENDOR_PAYMENT_METHODS[0];
+  }
+  if (has("note")) fields.note = String(body.note || "").trim().slice(0, 500);
+  return fields;
 }
 
 function validateOrderRequest(body) {
@@ -533,6 +561,8 @@ function normalizeData(data) {
   data.payments = data.payments || [];
   data.shipments = data.shipments || [];
   data.expenses = data.expenses || [];
+  data.vendors = data.vendors || [];
+  data.vendor_payments = (data.vendor_payments || []).map(normalizeVendorPayment);
   data.users = data.users || [];
   data.audit_logs = data.audit_logs || [];
   data.settings = {
@@ -1150,7 +1180,10 @@ function decoratedData(data) {
     customers,
     orders,
     inventory_movements: inventoryMovements,
+    vendor_ledgers: buildVendorLedgers(data),
     meta: {
+      vendor_payment_types: VENDOR_PAYMENT_TYPES,
+      vendor_payment_methods: VENDOR_PAYMENT_METHODS,
       order_statuses: ORDER_STATUSES,
       payment_statuses: PAYMENT_STATUSES,
       channels: CHANNELS,
@@ -1172,6 +1205,8 @@ function buildBootstrapPayload(data, role = "admin") {
   if (!["admin", "ops"].includes(role)) payload.inventory_movements = [];
 
   if (!canSeeCosts) {
+    payload.vendor_payments = [];
+    payload.vendor_ledgers = {};
     payload.order_sourcing_lines = [];
     payload.gold_prices = [];
     payload.market_price_snapshots = [];
@@ -2030,6 +2065,12 @@ async function routeApi(req, res, pathname, searchParams) {
   if (vendorMatch && req.method === "DELETE") {
     const index = data.vendors.findIndex((vendor) => vendor.id === vendorMatch[1]);
     if (index === -1) return json(res, 404, { error: "Vendor not found" });
+    const paymentCount = data.vendor_payments.filter((payment) => payment.vendor_id === vendorMatch[1]).length;
+    if (paymentCount) {
+      return json(res, 409, {
+        error: `Không thể xóa NCC ${data.vendors[index].name}: đã có ${paymentCount} giao dịch công nợ. Hãy xóa các giao dịch này trước.`,
+      });
+    }
     const [removed] = data.vendors.splice(index, 1);
     let detachedLines = 0;
     (data.order_sourcing_lines || []).forEach((line) => {
@@ -2041,6 +2082,48 @@ async function routeApi(req, res, pathname, searchParams) {
     audit(data, "delete", "vendor", removed.id, { vendor: removed, detachedLines });
     await writeStore(data, req.user);
     json(res, 200, { ok: true, detachedLines });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/vendor-payments") {
+    const body = await readBody(req);
+    const vendor = findById(data.vendors, body.vendor_id);
+    if (!vendor) return json(res, 404, { error: "Không tìm thấy nhà cung cấp." });
+    const payment = normalizeVendorPayment({
+      id: id("vpay"),
+      vendor_id: vendor.id,
+      ...readVendorPaymentFields(body, { requireAmount: true }),
+      created_at: new Date().toISOString(),
+      created_by: req.user?.email || req.user?.name || "",
+    });
+    data.vendor_payments.push(payment);
+    audit(data, "create", "vendor_payment", payment.id, payment);
+    await writeStore(data, req.user);
+    json(res, 201, payment);
+    return;
+  }
+
+  const vendorPaymentMatch = pathname.match(/^\/api\/vendor-payments\/([^/]+)$/);
+  if (vendorPaymentMatch && req.method === "PATCH") {
+    const body = await readBody(req);
+    const index = data.vendor_payments.findIndex((payment) => payment.id === vendorPaymentMatch[1]);
+    if (index === -1) return json(res, 404, { error: "Không tìm thấy giao dịch NCC." });
+    const before = { ...data.vendor_payments[index] };
+    const payment = normalizeVendorPayment({ ...before, ...readVendorPaymentFields(body) });
+    data.vendor_payments[index] = payment;
+    audit(data, "update", "vendor_payment", payment.id, { before, after: payment });
+    await writeStore(data, req.user);
+    json(res, 200, payment);
+    return;
+  }
+
+  if (vendorPaymentMatch && req.method === "DELETE") {
+    const index = data.vendor_payments.findIndex((payment) => payment.id === vendorPaymentMatch[1]);
+    if (index === -1) return json(res, 404, { error: "Không tìm thấy giao dịch NCC." });
+    const [removed] = data.vendor_payments.splice(index, 1);
+    audit(data, "delete", "vendor_payment", removed.id, removed);
+    await writeStore(data, req.user);
+    json(res, 200, { ok: true });
     return;
   }
 

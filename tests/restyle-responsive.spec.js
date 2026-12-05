@@ -232,9 +232,9 @@ test("finance, vendor and shipping KPI cards match the visual specification", as
   await page.locator(".nav-item[data-view='vendors']").click();
   await expect(page.locator(".vendor-kpis .kpi-card")).toHaveCount(4);
   await expect(page.locator(".vendor-kpis")).toContainText("Nhà cung cấp");
-  await expect(page.locator(".vendor-kpis")).toContainText("Tổng chi phí nguồn hàng");
-  await expect(page.locator(".vendor-kpis")).toContainText("Đơn liên quan");
-  await expect(page.locator(".vendor-kpis")).toContainText("Chi phí bình quân");
+  await expect(page.locator(".vendor-kpis")).toContainText("Phải trả NCC");
+  await expect(page.locator(".vendor-kpis")).toContainText("Đã trả NCC");
+  await expect(page.locator(".vendor-kpis")).toContainText("Còn nợ NCC");
   await expectNoPageOverflow(page);
   await page.screenshot({ path: "test-results/restyle-vendor-kpis-1440x900.png" });
 

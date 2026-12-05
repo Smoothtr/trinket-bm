@@ -5605,3 +5605,88 @@ textarea:user-invalid,
   .customer-suggestions > button { min-height: 60px; }
   .customer-suggestions { max-height: 250px; }
 }
+
+/* Công nợ nhà cung cấp */
+.vendor-balance .risk,
+.vendor-balance.risk {
+  color: var(--brand);
+  font-weight: 700;
+}
+
+.vendor-balance .positive {
+  color: var(--success);
+}
+
+.vendor-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vendor-row-actions .button {
+  white-space: nowrap;
+}
+
+.vendors-table th.money,
+.payables-table th.money,
+.vendor-ledger-table th.money,
+.vendor-balance {
+  white-space: nowrap;
+}
+
+.vendor-debt-filter .button {
+  min-height: 32px;
+  padding: 4px 10px;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brand);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link-button.small {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.vendor-ledger-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vendor-ledger-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface, #fff);
+}
+
+.vendor-ledger-summary > div > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.vendor-ledger-summary strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vendor-ledger-table .ledger-payment td,
+.vendor-ledger-table .ledger-refund td {
+  background: #fbfaf5;
+}
+
+@media (max-width: 600px) {
+  .vendor-ledger-summary { grid-template-columns: 1fr; }
+}

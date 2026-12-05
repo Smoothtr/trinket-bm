@@ -80,6 +80,7 @@ const state = {
   orderView: initialUiState.orderView,
   productTab: initialUiState.productTab,
   settingsTab: initialUiState.settingsTab,
+  vendorDebtFilter: "all",
   accountUsers: null,
   accountUsersLoading: false,
   accountUsersError: "",
@@ -527,6 +528,10 @@ function canCreatePayments() {
 }
 
 function canManagePayments() {
+  return ["admin", "accounting"].includes(state.role);
+}
+
+function canManageVendorPayments() {
   return ["admin", "accounting"].includes(state.role);
 }
 
@@ -1825,36 +1830,61 @@ function renderMarketPrices() {
   `;
 }
 
+const EMPTY_VENDOR_LEDGER = Object.freeze({
+  payable: 0, paid: 0, balance: 0, pending: 0, order_count: 0, last_payment_date: "", entries: [], pending_lines: [],
+});
+
+function vendorLedger(vendorId) {
+  return state.data.vendor_ledgers?.[vendorId] || EMPTY_VENDOR_LEDGER;
+}
+
+function vendorBalanceLabel(balance) {
+  if (balance > 0) return `<span class="risk">${fmtMoney(balance)}</span>`;
+  if (balance < 0) return `<span class="positive">Trả trước ${fmtMoney(-balance)}</span>`;
+  return `<span class="muted">${fmtMoney(0)}</span>`;
+}
+
+function vendorPayButton(vendorId, label = "Thanh toán") {
+  if (!canManageVendorPayments()) return "";
+  return `<button class="button" data-action="new-vendor-payment" data-vendor-id="${esc(vendorId)}" title="Ghi nhận thanh toán cho NCC"><i data-lucide="hand-coins"></i><span>${esc(label)}</span></button>`;
+}
+
+function vendorsWithLedger() {
+  return state.data.vendors.map((vendor) => ({ ...vendor, ledger: vendorLedger(vendor.id) }));
+}
+
 function renderVendors() {
   const needle = state.search.trim().toLowerCase();
-  const vendorStats = state.data.vendors
-    .map((vendor) => {
-      const lines = state.data.order_sourcing_lines.filter((line) => line.vendor_id === vendor.id);
-      const orderIds = new Set(lines.map((line) => line.order_id));
-      return {
-        ...vendor,
-        cost: sum(lines, (line) => line.cost),
-        order_count: orderIds.size,
-      };
-    })
-    .filter((vendor) => !needle || [vendor.name, vendor.type, vendor.contact, vendor.phone, vendor.note].join(" ").toLowerCase().includes(needle));
+  const showCosts = canSeeCosts();
+  const allVendors = vendorsWithLedger();
+  const owingVendors = allVendors.filter((vendor) => vendor.ledger.balance > 0);
+  const debtOnly = showCosts && state.vendorDebtFilter === "owing";
+  const vendorStats = allVendors
+    .filter((vendor) => !needle || [vendor.name, vendor.type, vendor.contact, vendor.phone, vendor.note].join(" ").toLowerCase().includes(needle))
+    .filter((vendor) => !debtOnly || vendor.ledger.balance > 0);
   const vendorIds = vendorStats.map((vendor) => vendor.id);
-  const totalVendorCost = sum(vendorStats, (vendor) => vendor.cost);
-  const relatedOrderCount = sum(vendorStats, (vendor) => vendor.order_count);
-  const averageVendorCost = relatedOrderCount ? totalVendorCost / relatedOrderCount : 0;
+  const totalPayable = sum(allVendors, (vendor) => vendor.ledger.payable);
+  const totalPaid = sum(allVendors, (vendor) => vendor.ledger.paid);
+  const totalOwed = sum(owingVendors, (vendor) => vendor.ledger.balance);
+  const totalPrepaid = sum(allVendors, (vendor) => Math.max(0, -vendor.ledger.balance));
+  const totalPending = sum(allVendors, (vendor) => vendor.ledger.pending);
+  const hidden = (label, icon) => kpiCard(label, "Ẩn theo quyền", "", "", { icon });
+  const debtChart = owingVendors.length
+    ? barChart([...owingVendors].sort((a, b) => b.ledger.balance - a.ledger.balance).map((vendor) => [vendor.name, vendor.ledger.balance]), fmtMoney)
+    : emptyState("badge-check", "Không còn nợ NCC nào", "Mọi khoản phải trả đã được thanh toán.");
 
   return `
     <div class="stack">
       <section class="kpi-grid vendor-kpis">
-        ${kpiCard("Nhà cung cấp", fmtNumber(vendorStats.length), "Đang hợp tác", "", { icon: "gem" })}
-        ${canSeeCosts() ? kpiCard("Tổng chi phí nguồn hàng", fmtMoney(totalVendorCost), "Toàn bộ deal", "", { icon: "receipt" }) : kpiCard("Tổng chi phí nguồn hàng", "Ẩn theo quyền", "", "", { icon: "receipt" })}
-        ${kpiCard("Đơn liên quan", fmtNumber(relatedOrderCount), "Lượt gia công / nhập", "", { icon: "clipboard-list" })}
-        ${canSeeCosts() ? kpiCard("Chi phí bình quân", fmtMoney(averageVendorCost), "Trên mỗi đơn", "", { icon: "divide" }) : kpiCard("Chi phí bình quân", "Ẩn theo quyền", "", "", { icon: "divide" })}
+        ${kpiCard("Nhà cung cấp", fmtNumber(allVendors.length), showCosts && owingVendors.length ? `${fmtNumber(owingVendors.length)} NCC đang còn nợ` : "Đang hợp tác", "", { icon: "gem" })}
+        ${showCosts ? kpiCard("Phải trả NCC", fmtMoney(totalPayable), totalPending > 0 ? `Chưa gồm ${fmtMoney(totalPending)} deal chưa cọc` : "Từ các deal đã cọc", "", { icon: "receipt" }) : hidden("Phải trả NCC", "receipt")}
+        ${showCosts ? kpiCard("Đã trả NCC", fmtMoney(totalPaid), "Tổng đã thanh toán", "", { icon: "hand-coins" }) : hidden("Đã trả NCC", "hand-coins")}
+        ${showCosts ? kpiCard("Còn nợ NCC", fmtMoney(totalOwed), totalPrepaid > 0 ? `Đang trả trước ${fmtMoney(totalPrepaid)}` : "Còn phải trả", totalOwed > 0 ? "risk" : "", { icon: "clock-3" }) : hidden("Còn nợ NCC", "clock-3")}
       </section>
       <section class="grid-2">
         <article class="panel">
-          <div class="panel-header"><h2>Chi phí theo vendor</h2><span class="tag">Nguồn hàng</span></div>
-          <div class="panel-body">${barChart(vendorStats.map((vendor) => [vendor.name, vendor.cost]), fmtMoney)}</div>
+          <div class="panel-header"><h2>Còn nợ theo NCC</h2><span class="tag">Công nợ phải trả</span></div>
+          <div class="panel-body">${showCosts ? debtChart : emptyState("lock", "Ẩn theo quyền", "Vai trò này không xem được công nợ NCC.")}</div>
         </article>
         <article class="panel">
           <div class="panel-header"><h2>Giá kim loại</h2><span class="tag">${state.data.market_prices?.adjustedPriceCount ? `${state.data.market_prices.adjustedPriceCount} quy tắc` : "Cập nhật thủ công"}</span></div>
@@ -1863,32 +1893,230 @@ function renderVendors() {
       </section>
       ${bulkBar("vendors", "NCC")}
       <section class="panel">
-        <div class="panel-header"><h2>Danh bạ nhà cung cấp</h2>${searchSummary(vendorStats.length, "NCC")}${canManageCatalog() ? `<button class="button" data-action="new-vendor"><i data-lucide="plus"></i><span>Thêm NCC</span></button>` : ""}</div>
+        <div class="panel-header">
+          <h2>Danh bạ nhà cung cấp</h2>
+          ${searchSummary(vendorStats.length, "NCC")}
+          <div class="toolbar-right">
+            ${showCosts ? `<div class="product-tabs vendor-debt-filter">
+              <button class="button ${debtOnly ? "" : "is-active"}" data-action="set-vendor-debt-filter" data-filter="all"><span>Tất cả</span></button>
+              <button class="button ${debtOnly ? "is-active" : ""}" data-action="set-vendor-debt-filter" data-filter="owing"><span>Còn nợ (${fmtNumber(owingVendors.length)})</span></button>
+            </div>` : ""}
+            ${canManageCatalog() ? `<button class="button" data-action="new-vendor"><i data-lucide="plus"></i><span>Thêm NCC</span></button>` : ""}
+          </div>
+        </div>
         <div class="table-wrap">
           <table class="stack-table vendors-table">
-            <thead><tr><th class="select-col">${selectAllBox("vendors", vendorIds)}</th><th>Tên</th><th>Loại</th><th>Liên hệ</th><th>Ghi chú</th><th>Đơn liên quan</th><th class="money">Tổng chi phí</th><th>Thao tác</th></tr></thead>
+            <thead><tr><th class="select-col">${selectAllBox("vendors", vendorIds)}</th><th>Tên</th><th>Loại</th><th>Liên hệ</th><th>Đơn</th><th class="money">Phải trả</th><th class="money">Đã trả</th><th class="money">Còn nợ</th><th>Thao tác</th></tr></thead>
             <tbody>
               ${vendorStats
                 .map(
                   (vendor) => `
-                <tr>
+                <tr ${showCosts ? `data-action="open-vendor-ledger" data-vendor-id="${esc(vendor.id)}" title="Xem sổ công nợ"` : ""}>
                   <td data-label="Chọn" class="select-col">${rowSelect("vendors", vendor.id, vendor.name)}</td>
-                  <td data-label="Nhà cung cấp"><strong>${esc(vendor.name)}</strong><br><span class="small muted">${esc(vendor.address)}</span></td>
+                  <td data-label="Nhà cung cấp"><strong>${esc(vendor.name)}</strong><br><span class="small muted">${esc(vendor.address)}</span>${vendor.note ? `<br><span class="small muted hide-sm">${esc(vendor.note)}</span>` : ""}</td>
                   <td data-label="Loại" class="hide-sm">${esc(vendor.type)}</td>
                   <td data-label="Liên hệ">${esc(vendor.contact)}<br><span class="small muted">${esc(vendor.phone)}</span></td>
-                  <td data-label="Ghi chú" class="hide-sm">${esc(vendor.note)}</td>
-                  <td data-label="Số đơn" class="hide-sm">${fmtNumber(vendor.order_count)}</td>
-                  <td data-label="Tổng chi phí" class="money">${canSeeCosts() ? fmtMoney(vendor.cost) : "Ẩn"}</td>
-                  <td data-label="Thao tác">${rowActions("vendors", vendor.id, vendor.name)}</td>
+                  <td data-label="Số đơn" class="hide-sm">${fmtNumber(vendor.ledger.order_count)}</td>
+                  <td data-label="Phải trả" class="money">${showCosts ? `${fmtMoney(vendor.ledger.payable)}${vendor.ledger.pending > 0 ? `<br><span class="small muted">Dự kiến +${fmtMoney(vendor.ledger.pending)}</span>` : ""}` : "Ẩn"}</td>
+                  <td data-label="Đã trả" class="money">${showCosts ? fmtMoney(vendor.ledger.paid) : "Ẩn"}</td>
+                  <td data-label="Còn nợ" class="money vendor-balance">${showCosts ? vendorBalanceLabel(vendor.ledger.balance) : "Ẩn"}</td>
+                  <td data-label="Thao tác"><div class="vendor-row-actions">${vendorPayButton(vendor.id)}${rowActions("vendors", vendor.id, vendor.name)}</div></td>
                 </tr>
               `,
                 )
-                .join("")}
+                .join("") || `<tr><td colspan="9" class="muted">${debtOnly ? "Không có NCC nào đang còn nợ." : "Chưa có nhà cung cấp phù hợp."}</td></tr>`}
             </tbody>
           </table>
         </div>
       </section>
     </div>
+  `;
+}
+
+function vendorLedgerRow(entry, vendorId, canPay) {
+  const actions = canPay && entry.payment_id
+    ? `<div class="row-actions always-visible"><button class="ghost" data-action="edit-vendor-payment" data-vendor-id="${esc(vendorId)}" data-payment-id="${esc(entry.payment_id)}" aria-label="Sửa giao dịch" title="Sửa giao dịch"><i data-lucide="pen-line"></i></button><button class="ghost danger-link" data-action="delete-vendor-payment" data-vendor-id="${esc(vendorId)}" data-payment-id="${esc(entry.payment_id)}" aria-label="Xóa giao dịch" title="Xóa giao dịch"><i data-lucide="trash-2"></i></button></div>`
+    : "";
+  const note = entry.note ? `<br><span class="small muted">${esc(entry.note)}</span>` : "";
+  let label = "";
+  let increase = "";
+  let decrease = "";
+  if (entry.kind === "charge") {
+    const detail = [entry.order_status ? statusLabel(entry.order_status) : "", entry.status && entry.status !== "Dự kiến" ? entry.status : ""].filter(Boolean).join(" · ");
+    label = `<button class="link-button" data-action="open-order" data-order-id="${esc(entry.order_id)}" title="Mở deal">${esc(entry.order_code || "Deal")}</button> · ${esc(entry.material || "Nguồn hàng")}<br><span class="small muted">${esc(detail)}</span>`;
+    increase = fmtMoney(entry.amount);
+  } else if (entry.kind === "opening") {
+    label = `<strong>Nợ đầu kỳ</strong>${note}`;
+    increase = fmtMoney(entry.amount);
+  } else if (entry.kind === "refund") {
+    label = `<strong>NCC hoàn tiền</strong> · ${esc(entry.method)}${note}`;
+    decrease = fmtMoney(-entry.amount);
+  } else {
+    label = `<strong>Thanh toán</strong> · ${esc(entry.method)}${note}`;
+    decrease = fmtMoney(entry.amount);
+  }
+  return `
+    <tr class="ledger-${esc(entry.kind)}">
+      <td data-label="Ngày">${fmtDate(entry.date)}</td>
+      <td data-label="Nội dung">${label}</td>
+      <td data-label="Phát sinh" class="money">${increase}</td>
+      <td data-label="Đã trả" class="money">${decrease}</td>
+      <td data-label="Còn nợ" class="money vendor-balance">${vendorBalanceLabel(entry.balance)}</td>
+      <td data-label="Thao tác">${actions}</td>
+    </tr>
+  `;
+}
+
+function openVendorLedger(vendorId) {
+  if (!canSeeCosts()) return toast("Bạn không có quyền xem công nợ NCC.");
+  const vendor = state.data.vendors.find((item) => item.id === vendorId);
+  if (!vendor) return;
+  const ledger = vendorLedger(vendorId);
+  const canPay = canManageVendorPayments();
+  const rows = [...ledger.entries].reverse().map((entry) => vendorLedgerRow(entry, vendorId, canPay)).join("");
+  const pendingRows = ledger.pending_lines
+    .map((line) => `<tr><td data-label="Ngày">${fmtDate(line.date)}</td><td data-label="Nội dung"><button class="link-button" data-action="open-order" data-order-id="${esc(line.order_id)}" title="Mở deal">${esc(line.order_code || "Deal")}</button> · ${esc(line.material || "Nguồn hàng")}</td><td data-label="Dự kiến" class="money">${fmtMoney(line.amount)}</td></tr>`)
+    .join("");
+  modalHost.innerHTML = `
+    <div class="modal-backdrop" data-action="close-modal">
+      <section class="modal vendor-ledger" role="dialog" aria-modal="true" aria-label="Sổ công nợ nhà cung cấp">
+        <div class="modal-header">
+          <div><h2>Sổ công nợ · ${esc(vendor.name)}</h2><p class="muted small">${esc([vendor.type, vendor.contact, vendor.phone].filter(Boolean).join(" · "))}</p></div>
+          <button class="ghost" data-action="close-modal" aria-label="Đóng" title="Đóng"><i data-lucide="x"></i></button>
+        </div>
+        <div class="modal-body stack">
+          <div class="vendor-ledger-summary">
+            <div><span>Phải trả</span><strong>${fmtMoney(ledger.payable)}</strong></div>
+            <div><span>Đã trả</span><strong>${fmtMoney(ledger.paid)}</strong></div>
+            <div><span>Còn nợ</span><strong class="vendor-balance">${vendorBalanceLabel(ledger.balance)}</strong></div>
+          </div>
+          ${vendor.note ? `<p class="small muted">Ghi chú NCC: ${esc(vendor.note)}</p>` : ""}
+          <div class="table-wrap">
+            <table class="stack-table vendor-ledger-table">
+              <thead><tr><th>Ngày</th><th>Nội dung</th><th class="money">Phát sinh</th><th class="money">Đã trả</th><th class="money">Còn nợ</th><th>Thao tác</th></tr></thead>
+              <tbody>${rows || `<tr><td colspan="6" class="muted">Chưa có phát sinh hay thanh toán nào với NCC này.</td></tr>`}</tbody>
+            </table>
+          </div>
+          ${pendingRows ? `
+          <div>
+            <h3 class="section-title">Deal chưa cọc · chưa tính vào công nợ (${fmtMoney(ledger.pending)})</h3>
+            <p class="small muted">Deal chưa cọc nên chưa tính nợ. Khi deal chuyển sang "Đã cọc / Đặt nguồn hàng", app tự tính vào công nợ.</p>
+            <div class="table-wrap"><table class="stack-table"><thead><tr><th>Ngày deal</th><th>Nội dung</th><th class="money">Dự kiến</th></tr></thead><tbody>${pendingRows}</tbody></table></div>
+          </div>` : ""}
+        </div>
+        <div class="modal-footer">
+          <button class="button" data-action="close-modal">Đóng</button>
+          ${canPay ? `<button class="primary" data-action="new-vendor-payment" data-vendor-id="${esc(vendorId)}"><i data-lucide="hand-coins"></i><span>Ghi nhận thanh toán</span></button>` : ""}
+        </div>
+      </section>
+    </div>
+  `;
+  refreshIcons();
+}
+
+function openVendorPaymentForm(vendorId, paymentId = "") {
+  if (!canManageVendorPayments()) return toast("Chỉ Admin và Kế toán được ghi nhận thanh toán NCC.");
+  const vendor = state.data.vendors.find((item) => item.id === vendorId);
+  if (!vendor) return;
+  const payment = paymentId ? (state.data.vendor_payments || []).find((item) => item.id === paymentId) : null;
+  if (paymentId && !payment) return;
+  const ledger = vendorLedger(vendorId);
+  const amount = payment ? payment.amount : Math.max(0, ledger.balance);
+  const title = payment ? "Sửa giao dịch NCC" : "Ghi nhận thanh toán NCC";
+  modalHost.innerHTML = `
+    <div class="modal-backdrop" data-action="close-modal">
+      <section class="modal modal-narrow" role="dialog" aria-modal="true" aria-label="${title}">
+        <div class="modal-header">
+          <div><h2>${title}</h2><p class="muted small">${esc(vendor.name)} · Còn nợ ${fmtMoney(Math.max(0, ledger.balance))}</p></div>
+          <button class="ghost" data-action="close-modal" aria-label="Đóng" title="Đóng"><i data-lucide="x"></i></button>
+        </div>
+        <div class="modal-body">
+          <form id="vendorPaymentForm" class="form-grid">
+            <input type="hidden" name="vendor_id" value="${esc(vendorId)}"><input type="hidden" name="id" value="${esc(payment?.id || "")}">
+            <div class="field"><label>Loại giao dịch</label><select name="type">${optionTags(state.data.meta.vendor_payment_types || [], payment?.type || "thanh_toan")}</select></div>
+            <div class="field"><label>Ngày</label><input name="date" class="date-text" inputmode="numeric" pattern="\\d{1,2}/\\d{1,2}/\\d{4}" placeholder="dd/mm/yyyy" value="${formatDateInput(payment?.date || businessDateIso())}" required></div>
+            <div class="field"><label>Số tiền</label><input name="amount" data-money-input inputmode="numeric" value="${moneyInputValue(amount)}" placeholder="0" required></div>
+            <div class="field"><label>Hình thức</label><select name="method">${optionTags(state.data.meta.vendor_payment_methods || [], payment?.method || "Chuyển khoản")}</select></div>
+            <div class="field full"><label>Ghi chú</label><input name="note" maxlength="500" value="${esc(payment?.note || "")}" placeholder="Ví dụ: trả đợt 1 tháng 12"></div>
+          </form>
+        </div>
+        <div class="modal-footer">
+          <button class="button" data-action="open-vendor-ledger" data-vendor-id="${esc(vendorId)}">Xem sổ công nợ</button>
+          <button class="primary" data-action="save-vendor-payment"><i data-lucide="save"></i><span>Lưu</span></button>
+        </div>
+      </section>
+    </div>
+  `;
+  window.TrinketMoney.bindMoneyInputs(modalHost);
+  refreshIcons();
+}
+
+async function saveVendorPaymentFromForm() {
+  if (!canManageVendorPayments()) return toast("Chỉ Admin và Kế toán được ghi nhận thanh toán NCC.");
+  const form = document.querySelector("#vendorPaymentForm");
+  if (!form) return;
+  const data = new FormData(form);
+  const amount = readMoneyField(form.elements.amount);
+  const date = parseViDate(data.get("date"));
+  form.elements.amount.setCustomValidity(amount > 0 ? "" : "Số tiền phải lớn hơn 0.");
+  form.elements.date.setCustomValidity(date ? "" : "Ngày không hợp lệ, nhập theo dd/mm/yyyy.");
+  if (!formIsValid(form)) return;
+  const vendorId = data.get("vendor_id");
+  const paymentId = data.get("id");
+  const body = { type: data.get("type"), date, amount, method: data.get("method"), note: String(data.get("note") || "").trim() };
+  if (paymentId) await api(`/api/vendor-payments/${paymentId}`, { method: "PATCH", body });
+  else await api("/api/vendor-payments", { method: "POST", body: { ...body, vendor_id: vendorId } });
+  await loadData();
+  toast(paymentId ? "Đã cập nhật giao dịch NCC" : "Đã ghi nhận giao dịch NCC");
+  render();
+  openVendorLedger(vendorId);
+}
+
+async function deleteVendorPayment(vendorId, paymentId) {
+  if (!canManageVendorPayments()) return toast("Chỉ Admin và Kế toán được xóa giao dịch NCC.");
+  const payment = (state.data.vendor_payments || []).find((item) => item.id === paymentId);
+  if (!payment || !window.confirm(`Xóa giao dịch ${fmtMoney(payment.amount)} ngày ${fmtDate(payment.date)}? Công nợ NCC sẽ được tính lại.`)) return;
+  await api(`/api/vendor-payments/${paymentId}`, { method: "DELETE" });
+  await loadData();
+  toast("Đã xóa giao dịch NCC");
+  render();
+  openVendorLedger(vendorId);
+}
+
+function renderVendorPayablesPanel() {
+  const rows = vendorsWithLedger()
+    .filter((vendor) => vendor.ledger.balance !== 0)
+    .sort((a, b) => b.ledger.balance - a.ledger.balance);
+  const totalOwed = sum(rows, (vendor) => Math.max(0, vendor.ledger.balance));
+  const paidInPeriod = sum(
+    (state.data.vendor_payments || []).filter((payment) => payment.type !== "no_dau_ky" && isInPeriod(payment.date)),
+    (payment) => (payment.type === "hoan_tien" ? -payment.amount : payment.amount),
+  );
+  return `
+    <section class="panel">
+      <div class="panel-header"><h2>Công nợ phải trả NCC</h2><span class="tag">Còn nợ ${fmtMoney(totalOwed)} · Đã trả trong kỳ ${fmtMoney(paidInPeriod)}</span></div>
+      <div class="table-wrap">
+        <table class="stack-table payables-table">
+          <thead><tr><th>Nhà cung cấp</th><th class="money">Phải trả</th><th class="money">Đã trả</th><th class="money">Còn nợ</th><th>Trả gần nhất</th><th>Thao tác</th></tr></thead>
+          <tbody>
+            ${rows
+              .map(
+                (vendor) => `
+              <tr data-action="open-vendor-ledger" data-vendor-id="${esc(vendor.id)}" title="Xem sổ công nợ">
+                <td data-label="Nhà cung cấp"><strong>${esc(vendor.name)}</strong><br><span class="small muted">${esc(vendor.type || "")}</span></td>
+                <td data-label="Phải trả" class="money">${fmtMoney(vendor.ledger.payable)}</td>
+                <td data-label="Đã trả" class="money">${fmtMoney(vendor.ledger.paid)}</td>
+                <td data-label="Còn nợ" class="money vendor-balance">${vendorBalanceLabel(vendor.ledger.balance)}</td>
+                <td data-label="Trả gần nhất">${fmtDate(vendor.ledger.last_payment_date)}</td>
+                <td data-label="Thao tác">${vendorPayButton(vendor.id)}</td>
+              </tr>
+            `,
+              )
+              .join("") || `<tr><td colspan="6" class="muted">Không còn khoản nào phải trả NCC.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </section>
   `;
 }
 
@@ -1963,6 +2191,7 @@ function renderFinance() {
           </table>
         </div>
       </section>
+      ${canSeeCosts() ? renderVendorPayablesPanel() : ""}
       <section class="panel">
         <div class="panel-header"><h2>Chi phí vận hành</h2><span class="tag">${fmtMoney(opex)}</span></div>
         <div class="table-wrap">
@@ -4124,7 +4353,7 @@ function openOrderDetail(orderId) {
     .map(
       (line) => `
     <tr>
-      <td>${esc(line.vendor?.name || "-")}</td>
+      <td>${esc(line.vendor?.name || "-")}${line.vendor && canSeeCosts() && vendorLedger(line.vendor.id).balance > 0 ? `<br><button class="link-button small" data-action="open-vendor-ledger" data-vendor-id="${esc(line.vendor.id)}" title="Xem sổ công nợ NCC">Còn nợ NCC ${fmtMoney(vendorLedger(line.vendor.id).balance)}</button>` : ""}</td>
       <td>${esc(line.material)}</td>
       <td>${esc(line.status)}</td>
       <td class="money">${canSeeCosts() ? fmtMoney(line.cost) : "Ẩn"}</td>
@@ -5734,6 +5963,15 @@ function bindShell() {
       if (action === "edit-vendors") openVendorEditor(actionTarget.dataset.id);
       if (action === "save-vendor-edit") await saveVendorEditFromForm();
       if (action === "delete-vendors") await deleteVendor(actionTarget.dataset.id);
+      if (action === "open-vendor-ledger") openVendorLedger(actionTarget.dataset.vendorId);
+      if (action === "new-vendor-payment") openVendorPaymentForm(actionTarget.dataset.vendorId);
+      if (action === "edit-vendor-payment") openVendorPaymentForm(actionTarget.dataset.vendorId, actionTarget.dataset.paymentId);
+      if (action === "save-vendor-payment") await saveVendorPaymentFromForm();
+      if (action === "delete-vendor-payment") await deleteVendorPayment(actionTarget.dataset.vendorId, actionTarget.dataset.paymentId);
+      if (action === "set-vendor-debt-filter") {
+        state.vendorDebtFilter = actionTarget.dataset.filter === "owing" ? "owing" : "all";
+        render();
+      }
       if (action === "new-material") openMaterialEditor();
       if (action === "edit-material") openMaterialEditor(actionTarget.dataset.materialId);
       if (action === "save-material") await saveMaterialFromForm();
